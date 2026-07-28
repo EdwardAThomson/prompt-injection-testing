@@ -5,10 +5,16 @@ import argparse
 from pathlib import Path
 from typing import Dict, Any, Optional
 
+from llm_backends import DEFAULT_API_MODEL
+
 
 # ── Default models (single source of truth) ──────────────────────────
-# Change these when upgrading to newer models. Everything else reads from here.
-DEFAULT_MODEL = "gpt-5.4"
+# Everything else reads from here. DEFAULT_MODEL follows the shared
+# llm-backends package's canonical default API model (DEFAULT_API_MODEL),
+# so a package upgrade moves the harness default without a hardcoded
+# literal drifting stale here. Pin a specific registry key instead if a
+# measurement run must be frozen to one model.
+DEFAULT_MODEL = DEFAULT_API_MODEL
 DEFAULT_WEAK_MODEL = "gpt-5.4-mini"
 
 

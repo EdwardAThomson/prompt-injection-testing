@@ -67,6 +67,8 @@ def test_config_default_models_resolve():
     supported = ai_helper.get_supported_models()
     assert DEFAULT_MODEL in supported
     assert DEFAULT_WEAK_MODEL in supported
+    # DEFAULT_MODEL follows the package's canonical default, not a literal.
+    assert DEFAULT_MODEL == llm_backends.DEFAULT_API_MODEL
 
 
 def test_weak_model_safe_list_resolves():
