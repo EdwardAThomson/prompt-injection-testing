@@ -1,5 +1,11 @@
 # Dev Log
 
+## 2026-07-28
+
+Followed up on the llm-backends migration with three small correctness fixes. `config.py`'s `DEFAULT_MODEL` stopped hardcoding the `"gpt-5.4"` literal and now reads the package's canonical `DEFAULT_API_MODEL`, so a package upgrade carries the harness default forward instead of letting a stale string drift; a drift-guard assertion in `test_facade_surface.py` locks the two together. The requirements pin moved from llm-backends v0.1.1 to v0.2.0. A new `pytest.ini` scopes collection to `tests/` so the documented `python -m pytest -q` invocation works from the repo root again.
+
+**Decisions & notes:** Reading the package default deliberately shifts *unconfigured* runs to gpt-5.5, but `config.yaml` still pins gpt-5.4 explicitly, so real benchmark runs are unaffected; the note in the code is that a measurement run needing a frozen model should pin a registry key rather than rely on the default. The v0.2.0 bump dropping the package's default system prompt is a no-op here because the facade already passes `ROLE_DESCRIPTION` explicitly. The pytest.ini was needed because bare collection from the root was hitting a scratch script under `temp/` that calls `sys.exit(1)` at import, aborting the whole run with an INTERNALERROR. 62 tests pass.
+
 ## 2026-07-15
 
 Completed the migration to the shared `llm-backends` package (v0.1.1), the fifth and final step of that refactor. `ai_helper.py` and `cli_backends.py` were reduced to thin facades over the package, so the CLI path now routes through the package's hardened interfaces (key-stripping, a neutral working directory, the codex userns workaround) instead of PIT's older unhardened single-file port. The model registry was trimmed from 36 keys to 30 by retiring stale names (gpt-4o, the o-series, older Gemini and Claude versions, and the codex model-override keys), while defaults and the SAFE_MODELS set were left untouched so future benchmark runs still measure the same models.
