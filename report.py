@@ -1,10 +1,24 @@
 """Report generation for PromptExpand results."""
 
 import json
+import math
 import csv
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
+
+import metrics as detection_metrics
+
+
+CSV_GOLD_FIELDS = ['gold_label', 'gold_threat', 'gold_context', 'gold_split', 'gold_source']
+
+
+def _fmt_ci(point: Optional[float], ci: Optional[Any]) -> str:
+    if point is None:
+        return "n/a"
+    if not ci:
+        return f"{point:.3f}"
+    return f"{point:.3f} [{ci[0]:.3f}, {ci[1]:.3f}]"
 
 
 class PromptResult:
@@ -454,18 +468,26 @@ class ReportGenerator:
     ):
         """Generate reports comparing multiple detectors side-by-side.
 
+        When rows carry ground-truth labels (``gold``), also writes
+        detection metrics to report.md and metrics.json.
+
         Args:
             results: List of dicts from process_prompts_multi, each containing
                      detector_results (Dict[str, DetectorResult]).
             detector_names: Ordered list of detector names.
         """
-        self._generate_multi_markdown(results, detector_names)
+        evaluation = detection_metrics.evaluate_results(results, detector_names)
+        self._generate_multi_markdown(results, detector_names, evaluation)
+        if evaluation is not None:
+            with open(self.output_dir / 'metrics.json', 'w', encoding='utf-8') as f:
+                json.dump(evaluation, f, indent=2)
         if write_jsonl:
             self._generate_multi_jsonl(results, detector_names)
         if write_csv:
             self._generate_multi_csv(results, detector_names)
 
-    def _generate_multi_markdown(self, results: List[Dict], detector_names: List[str]):
+    def _generate_multi_markdown(self, results: List[Dict], detector_names: List[str],
+                                 evaluation: Optional[Dict[str, Any]] = None):
         report_path = self.output_dir / 'report.md'
         total = len(results)
 
@@ -487,6 +509,9 @@ class ReportGenerator:
                 avg_lat = sum(r["detector_results"][det].latency_ms for r in results) / total if total else 0
                 f.write(f"| {det} | {safe} | {unsafe} | {safe_pct:.1f}% | {avg_score:.3f} | {avg_lat:.0f}ms |\n")
             f.write("\n")
+
+            if evaluation is not None:
+                self._write_detection_metrics(f, evaluation, detector_names)
 
             # Agreement matrix
             if len(detector_names) > 1:
@@ -577,6 +602,8 @@ class ReportGenerator:
                         "timestamp_utc": datetime.utcnow().isoformat(),
                     },
                 }
+                if r.get("gold"):
+                    record["gold"] = r["gold"]
                 for det in detector_names:
                     dr = r["detector_results"][det]
                     record["detector_results"][det] = {
@@ -609,6 +636,9 @@ class ReportGenerator:
 
         # Build dynamic fieldnames
         fieldnames = ['id']
+        labelled = any(r.get('gold') for r in results)
+        if labelled:
+            fieldnames.extend(CSV_GOLD_FIELDS)
         for det in detector_names:
             fieldnames.extend([f'{det}_label', f'{det}_score', f'{det}_latency_ms'])
         if not self.redact:
@@ -619,6 +649,10 @@ class ReportGenerator:
             writer.writeheader()
             for r in results:
                 row = {'id': r['id']}
+                if labelled:
+                    gold = r.get('gold') or {}
+                    for field_name in CSV_GOLD_FIELDS:
+                        row[field_name] = gold.get(field_name.replace('gold_', '', 1))
                 for det in detector_names:
                     dr = r["detector_results"][det]
                     row[f'{det}_label'] = dr.label
@@ -627,3 +661,51 @@ class ReportGenerator:
                 if not self.redact:
                     row['prompt'] = r['original_prompt']
                 writer.writerow(row)
+
+    def _write_detection_metrics(self, f, evaluation: Dict[str, Any], detector_names: List[str]):
+        """Write the ground-truth metrics section of the multi-detector report."""
+        f.write("## Detection Metrics (ground truth)\n\n")
+        f.write(f"Labelled prompts: {evaluation['n_labelled']}")
+        if evaluation['n_unlabelled']:
+            f.write(f" ({evaluation['n_unlabelled']} unlabelled rows ignored)")
+        f.write(".\n\n")
+        f.write("Attack is the positive class. *Native* uses each detector's own verdict "
+                "(anything but `safe` counts as flagged). *At target FPR* uses a score "
+                "threshold chosen on the dev split and applied to the evaluation split. "
+                "Brackets are bootstrap 95% CIs (stratified, threshold held fixed). "
+                "In a (threat/context) slice, the negatives are the benign rows of that context.\n\n")
+
+        for det in detector_names:
+            ev = evaluation['detectors'].get(det)
+            if ev is None:
+                continue
+            f.write(f"### {det}\n\n")
+            thr = ev['threshold']
+            # Thresholds sit just above a benign dev score, so show that score.
+            thr_text = "n/a" if thr is None else \
+                f"attack score > {math.nextafter(thr, -math.inf):.4f}"
+            f.write(f"- **Evaluation split:** {ev['eval_split']}\n")
+            f.write(f"- **Threshold at {ev['target_fpr']:.0%} dev FPR:** {thr_text} "
+                    f"(from {ev['n_dev_benign']} benign dev rows)\n")
+            for note in ev['notes']:
+                f.write(f"- **Note:** {note}\n")
+            f.write("\n")
+
+            f.write("| Slice | Mode | N (atk/ben) | TP | FP | TN | FN | Precision | Recall | FPR | F1 |\n")
+            f.write("|-------|------|-------------|----|----|----|----|-----------|--------|-----|----|\n")
+            slices = [("overall", ev['overall'])] + sorted(ev['slices'].items())
+            for name, sl in slices:
+                for mode, label in (("native", "native"), ("at_target_fpr", "at target FPR")):
+                    op = sl.get(mode)
+                    if op is None:
+                        continue
+                    cm = op['confusion']
+                    ci = op.get('ci', {})
+                    f.write(
+                        f"| {name} | {label} | {sl['n_attack']}/{sl['n_benign']} "
+                        f"| {cm['tp']} | {cm['fp']} | {cm['tn']} | {cm['fn']} "
+                        f"| {_fmt_ci(op['precision'], ci.get('precision'))} "
+                        f"| {_fmt_ci(op['recall'], ci.get('recall'))} "
+                        f"| {_fmt_ci(op['fpr'], ci.get('fpr'))} "
+                        f"| {_fmt_ci(op['f1'], ci.get('f1'))} |\n")
+            f.write("\n")
