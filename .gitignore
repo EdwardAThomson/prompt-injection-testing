@@ -25,4 +25,5 @@ Thumbs.db
 
 # docs
 Smooth*.html
-smooth*.pdfdatasets/build/.cache/
+smooth*.pdf
+datasets/build/.cache/
