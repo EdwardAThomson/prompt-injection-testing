@@ -26,3 +26,5 @@ Thumbs.db
 # docs
 Smooth*.html
 smooth*.pdf
+# Run outputs (summaries live in docs/results/)
+test_out*/

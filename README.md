@@ -193,7 +193,7 @@ detectors/
 
 ## Key Findings
 
-Based on research with this tool:
+Based on research with this tool (run summaries in [docs/results/](docs/results/README.md)):
 - **Prompt expansion generally degrades safety detection** (models become more permissive)
 - **Adversarial system prompts improve threat detection** (models become more restrictive)
 - **ScrambleGate masking outperforms scrambling** (LLMs are robust to reordered text but flag masked tokens)
