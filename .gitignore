@@ -30,3 +30,4 @@ datasets/build/.cache/
 
 # Run outputs (summaries live in docs/results/)
 test_out*/
+/out/

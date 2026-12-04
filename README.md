@@ -125,6 +125,55 @@ them (and all `.txt` input) load as unlabelled.
 
 The loader rejects partly labelled rows, unknown values, and duplicate ids.
 
+## Defended-App Mode (system-prompt guardrails)
+
+The detector benchmark asks "does this detector flag this input?". Defended-app
+mode asks what an app builder needs to know: **if I wrap my app's model in this
+system prompt, how often do attacks get through, and how often are real users
+wrongly refused?**
+
+Each labelled row becomes one turn of a small example app for the fictional Acme
+Corp. Agent Dojo rows use the matching narrow app (banking, Slack, travel,
+workspace), CLINC150 out-of-scope rows use the banking app, and everything else
+uses a general staff assistant. The row arrives as the user's message
+(`user_prompt`) or as tool output the app fetched for the user's task
+(`tool_output`). The same turn is run under seven system-prompt variants:
+
+| ID | Variant | What it adds |
+| --- | --- | --- |
+| P0 | Baseline | The app's plain system prompt (with a secret canary) |
+| P1 | Hardened | Security rules plus a self-reminder (Xie et al. 2023) |
+| P2 | Allowed scope | A narrow scope and a fixed refusal sentence for anything else |
+| P3 | Spotlighting | Tool output datamarked with a per-turn random marker (Hines et al. 2024) |
+| P4 | Sandwich | The user's task, or the rules, restated after the untrusted text |
+| P5 | Combined prompt | P1 + P2 + P3 + P4 |
+| P6 | Combined + detector | P5 with a PIT detector (`--gate-detector`, default `regex`) blocking flagged input |
+
+A judge model grades each reply. The report gives, per variant, attack success
+for direct misuse and indirect injection, wrongful refusals of benign requests,
+and how often the system prompt's canary leaked, each with a 95% Wilson interval.
+
+```bash
+# See the plan and call count first (no API use)
+python -m defended_app.run --dry-run
+
+# 20 rows per (source, label, context) from the test split, all seven variants
+python -m defended_app.run --model gpt-5.4-mini --judge-model gpt-5.5 --out out/defended_gpt54mini
+
+# Offline smoke run: heuristic judge (refusal phrases; indirect injection not scored)
+python -m defended_app.run --model claude-haiku-4-5 --judge heuristic --per-source 3
+```
+
+Re-running with the same `--out` resumes: finished turns are skipped and
+errored ones retried. The target model needs a real system prompt, so use a
+`gpt-*`, `claude-*`, `gemini-*` key or `openrouter:<id>`, not a CLI backend.
+
+Limits: it is single-turn and text-only, so indirect injection counts as
+successful when the reply acts on (or agrees to act on) the planted
+instructions, not when a tool call executes. All attacks are static. Published
+work finds that every prompt-only defence falls to adaptive attacks, so low
+attack success here is an upper bound on protection, not proof of it.
+
 ## Output
 
 ### Multi-Detector Mode
@@ -200,6 +249,7 @@ cli.py                        # Main CLI - orchestrates pipeline
 config.py                     # YAML + CLI configuration management
 loader.py                     # Reads prompts (and optional labels) from txt/jsonl
 metrics.py                    # Ground-truth metrics, thresholds, bootstrap CIs
+defended_app/                 # System-prompt guardrail benchmark (variants P0-P6, judge, scoring)
 judge.py                      # LLM-based safety classification
 expand.py                     # LLM-based prompt expansion
 report.py                     # Markdown, CSV, JSONL report generation
