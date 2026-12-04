@@ -187,6 +187,7 @@ def process_prompts_multi(
                 "expanded_prompt": None,
                 "expanded_detector_results": {},
                 "expand_latency_ms": 0,
+                "gold": prompt_data.gold(),
             }
 
             # Run each detector on the original prompt
